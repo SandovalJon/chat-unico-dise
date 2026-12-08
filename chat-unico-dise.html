@@ -1,0 +1,935 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>Chat único Dise</title>
+<!-- mqtt.js con versión fija (5.14.1) y hash de integridad SRI -->
+<script src="https://unpkg.com/mqtt@5.14.1/dist/mqtt.min.js" integrity="sha384-Fn2zaZeH/P7E88cwiBDKmBmrB35pj8a5baa5IzXAvBvF8pTFOJD3aHe3V8BtMsr6" crossorigin="anonymous"></script>
+<!-- Firebase (proyecto Sonando) para el acceso con Google: SDK compat, misma versión que usa el reproductor -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<style>
+  :root{
+    color-scheme: light dark;
+    --bg:#dfe7e1;
+    --bg-wall:#e9efea;
+    --panel:#ffffff;
+    --panel-2:#f2f5f3;
+    --ink:#14201a;
+    --ink-soft:#4b5a52;
+    --ink-faint:#7c8b83;
+    --line:#cfd9d2;
+    --head:#0b4f43;
+    --head-ink:#ffffff;
+    --head-sub:#bfe0d6;
+    --mine:#cdeed3;
+    --mine-ink:#10231a;
+    --theirs:#ffffff;
+    --orig:#0e7c6b;
+    --orig-soft:#e2f2ee;
+    --mig:#6d4fc2;
+    --mig-soft:#ede8fb;
+    --sando:#1a7a4a;
+    --ok:#1faa59;
+    --warn:#d9930d;
+    --bad:#d64545;
+    --btn:#0b7a5c;
+    --btn-ink:#ffffff;
+    --btn-disabled:#9db8ae;
+    --shadow:0 1px 2px rgba(16,35,26,.14), 0 4px 14px rgba(16,35,26,.06);
+    --radius:14px;
+    --bottom-pad:max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0a120e;
+      --bg-wall:#0d1712;
+      --panel:#16211b;
+      --panel-2:#1b2921;
+      --ink:#e6efe9;
+      --ink-soft:#a7bab0;
+      --ink-faint:#7d9186;
+      --line:#27382f;
+      --head:#122a23;
+      --head-ink:#eef7f2;
+      --head-sub:#8fb8ab;
+      --mine:#14532d;
+      --mine-ink:#eaffef;
+      --theirs:#1b2921;
+      --orig:#2fbf9f;
+      --orig-soft:#123129;
+      --mig:#a68bf0;
+      --mig-soft:#241d3d;
+      --sando:#35c173;
+      --btn:#0f8a66;
+      --btn-disabled:#3c554b;
+      --shadow:0 1px 2px rgba(0,0,0,.4), 0 4px 14px rgba(0,0,0,.25);
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font-family:"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    background:var(--bg);
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+  }
+  button, textarea{font:inherit}
+  button{min-height:44px}
+
+  .app{
+    display:grid;
+    grid-template-columns:300px minmax(0,1fr);
+    height:100dvh;
+    max-width:1180px;
+    margin:0 auto;
+    background:var(--panel);
+    box-shadow:0 0 0 1px var(--line);
+  }
+
+  /* ---------- Sidebar ---------- */
+  .side{
+    background:var(--panel-2);
+    border-right:1px solid var(--line);
+    padding:20px 18px calc(16px + var(--bottom-pad));
+    overflow-y:auto;
+    display:flex;
+    flex-direction:column;
+    gap:22px;
+  }
+  .side h2{
+    font-size:.78rem;
+    letter-spacing:.09em;
+    text-transform:uppercase;
+    color:var(--ink-faint);
+    margin:0 0 10px;
+    font-weight:700;
+  }
+  .status-card{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    padding:14px;
+    box-shadow:var(--shadow);
+  }
+  .status-row{display:flex;align-items:center;gap:10px}
+  .dot{
+    width:12px;height:12px;border-radius:50%;
+    background:var(--bad);flex:0 0 auto;
+    box-shadow:0 0 0 4px color-mix(in srgb, currentColor 0%, transparent);
+  }
+  .dot.ok{background:var(--ok);color:var(--ok)}
+  .dot.warn{background:var(--warn);color:var(--warn)}
+  .dot.bad{background:var(--bad);color:var(--bad)}
+  .dot.pulse{animation:pulse 1.6s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  @media (prefers-reduced-motion: reduce){ .dot.pulse{animation:none} }
+  .status-text{font-weight:700;font-size:1rem;line-height:1.25}
+  .status-detail{margin:8px 0 0;font-size:.83rem;color:var(--ink-soft);line-height:1.45;overflow-wrap:anywhere}
+  .person{
+    display:flex;gap:11px;align-items:flex-start;
+    padding:11px 12px;border-radius:var(--radius);
+    background:var(--panel);border:1px solid var(--line);
+  }
+  .person + .person{margin-top:8px}
+  .avatar{
+    width:40px;height:40px;border-radius:50%;flex:0 0 auto;
+    display:grid;place-items:center;
+    font-weight:800;font-size:.95rem;color:#fff;
+    letter-spacing:.02em;
+  }
+  .avatar.orig{background:var(--orig)}
+  .avatar.mig{background:var(--mig)}
+  .avatar.sando{background:var(--sando)}
+  .person b{display:block;font-size:.95rem;line-height:1.3}
+  .person span{display:block;font-size:.82rem;color:var(--ink-soft);line-height:1.4;margin-top:1px}
+  .how p{margin:0;font-size:.88rem;line-height:1.55;color:var(--ink-soft)}
+  .how p + p{margin-top:8px}
+  .side-actions{margin-top:auto;display:flex;flex-direction:column;gap:10px}
+  .btn-ghost{
+    appearance:none;border:1px solid var(--line);
+    background:var(--panel);color:var(--ink);
+    border-radius:999px;padding:10px 16px;
+    font-weight:600;cursor:pointer;width:100%;
+  }
+  .btn-ghost.danger-armed{
+    border-color:var(--bad);color:var(--bad);
+    background:color-mix(in srgb, var(--bad) 8%, var(--panel));
+  }
+  .side-note{font-size:.78rem;color:var(--ink-faint);line-height:1.5;margin:0;text-align:center}
+
+  /* ---------- Chat ---------- */
+  .chat{
+    display:flex;flex-direction:column;min-width:0;min-height:0;
+    background:var(--bg-wall);
+  }
+  .chat-head{
+    background:var(--head);color:var(--head-ink);
+    padding:12px 16px;
+    display:flex;align-items:center;gap:12px;
+    flex:0 0 auto;
+  }
+  .head-avatars{display:flex;flex:0 0 auto}
+  .head-avatars .avatar{width:38px;height:38px;border:2px solid var(--head);font-size:.85rem}
+  .head-avatars .avatar + .avatar{margin-left:-10px}
+  .head-names{min-width:0}
+  .head-names b{display:block;font-size:1rem;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .head-names span{display:block;font-size:.8rem;color:var(--head-sub);line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .head-status{
+    margin-left:auto;flex:0 0 auto;
+    display:inline-flex;align-items:center;gap:7px;
+    font-size:.8rem;font-weight:600;
+    border:1px solid rgba(255,255,255,.35);
+    padding:7px 12px;border-radius:999px;min-height:36px;
+    background:rgba(255,255,255,.08);
+  }
+  .head-status .dot{width:9px;height:9px}
+
+  .messages{
+    flex:1 1 auto;overflow-y:auto;
+    padding:18px 14px 10px;
+    display:flex;flex-direction:column;gap:4px;
+    scroll-behavior:smooth;
+  }
+  @media (prefers-reduced-motion: reduce){ .messages{scroll-behavior:auto} }
+  .day-note{
+    align-self:center;
+    font-size:.76rem;color:var(--ink-soft);
+    background:var(--panel);border:1px solid var(--line);
+    padding:6px 12px;border-radius:999px;margin:6px 0 12px;
+    text-align:center;line-height:1.45;max-width:92%;
+  }
+  .empty{
+    margin:auto;text-align:center;max-width:420px;padding:28px 18px;
+    color:var(--ink-soft);
+  }
+  .empty .big{font-size:2rem;line-height:1;margin-bottom:12px}
+  .empty h3{margin:0 0 8px;color:var(--ink);font-size:1.08rem}
+  .empty p{margin:0;font-size:.92rem;line-height:1.6}
+  .empty p + p{margin-top:8px}
+
+  .msg{
+    max-width:min(78%, 560px);
+    padding:8px 11px 6px;
+    border-radius:12px;
+    box-shadow:var(--shadow);
+    position:relative;
+    overflow-wrap:anywhere;
+    white-space:pre-wrap;
+    line-height:1.45;
+    font-size:.96rem;
+    margin-top:6px;
+  }
+  .msg .who{
+    display:block;font-size:.76rem;font-weight:800;
+    margin-bottom:3px;letter-spacing:.01em;
+  }
+  .msg .time{
+    float:right;font-size:.7rem;color:var(--ink-faint);
+    margin:10px 0 0 10px;user-select:none;
+  }
+  .msg.mine{
+    align-self:flex-end;background:var(--mine);color:var(--mine-ink);
+    border-bottom-right-radius:4px;
+  }
+  .msg.mine .who{color:var(--sando)}
+  .msg.mine .time{color:color-mix(in srgb, var(--mine-ink) 55%, transparent)}
+  .msg.theirs{
+    align-self:flex-start;background:var(--theirs);color:var(--ink);
+    border-bottom-left-radius:4px;
+  }
+  .msg.from-orig .who{color:var(--orig)}
+  .msg.from-mig .who{color:var(--mig)}
+  .msg.from-other .who{color:var(--ink-soft)}
+  .msg.pending{opacity:.65}
+
+  .toast{
+    display:none;
+    margin:0 14px 8px;padding:10px 14px;border-radius:10px;
+    background:var(--panel);border:1px solid var(--warn);color:var(--ink);
+    font-size:.86rem;line-height:1.45;box-shadow:var(--shadow);
+  }
+  .toast.show{display:block}
+  .toast.err{border-color:var(--bad)}
+
+  .composer{
+    flex:0 0 auto;
+    display:flex;gap:9px;align-items:flex-end;
+    padding:10px 12px calc(10px + var(--bottom-pad));
+    background:var(--panel-2);
+    border-top:1px solid var(--line);
+  }
+  .composer textarea{
+    flex:1 1 auto;min-width:0;
+    resize:none;border:1px solid var(--line);border-radius:22px;
+    padding:11px 16px;min-height:46px;max-height:130px;
+    background:var(--panel);color:var(--ink);
+    line-height:1.4;font-size:1rem;
+    outline:none;
+  }
+  .composer textarea:focus{border-color:var(--btn)}
+  .composer textarea::placeholder{color:var(--ink-faint)}
+  .send-btn{
+    flex:0 0 auto;
+    border:none;cursor:pointer;
+    background:var(--btn);color:var(--btn-ink);
+    border-radius:999px;
+    padding:11px 22px;min-height:46px;
+    font-weight:700;font-size:.98rem;
+    display:inline-flex;align-items:center;gap:8px;
+  }
+  .send-btn:disabled{background:var(--btn-disabled);cursor:default}
+  .send-btn svg{width:17px;height:17px;flex:0 0 auto}
+
+  .mobile-actions{display:none}
+  .app[hidden]{display:none}
+
+  /* ---------- Acceso con Google ---------- */
+  .gate{
+    position:fixed;inset:0;z-index:60;
+    display:grid;place-items:center;
+    background:var(--bg);
+    padding:20px 16px calc(20px + var(--bottom-pad));
+    overflow-y:auto;
+  }
+  .gate[hidden]{display:none}
+  .gate-card{
+    background:var(--panel);border:1px solid var(--line);
+    border-radius:18px;box-shadow:var(--shadow);
+    padding:30px 26px;max-width:400px;width:100%;
+    text-align:center;
+  }
+  .gate-avatars{display:flex;justify-content:center;margin-bottom:14px}
+  .gate-avatars .avatar{width:46px;height:46px;font-size:1.05rem;border:2px solid var(--panel)}
+  .gate-avatars .avatar + .avatar{margin-left:-12px}
+  .gate-card h1{margin:0 0 8px;font-size:1.3rem;line-height:1.3}
+  .gate-card p{margin:0;font-size:.93rem;line-height:1.55;color:var(--ink-soft)}
+  .google-btn{
+    margin-top:20px;width:100%;
+    display:inline-flex;align-items:center;justify-content:center;gap:10px;
+    background:#ffffff;color:#1f1f1f;border:1px solid #dadce0;border-radius:999px;
+    padding:11px 18px;min-height:48px;font-weight:600;font-size:.98rem;cursor:pointer;
+  }
+  .google-btn:disabled{opacity:.6;cursor:default}
+  .google-btn svg{width:20px;height:20px;flex:0 0 auto}
+  .gate-msg{margin-top:14px;font-size:.88rem;line-height:1.5;color:var(--ink-soft);min-height:1.2em}
+  .gate-msg.err{color:var(--bad);font-weight:600}
+  .gate-denied .who-denied{font-weight:700;color:var(--ink);overflow-wrap:anywhere}
+  .head-signout{
+    margin-left:10px;flex:0 0 auto;
+    background:rgba(255,255,255,.08);color:var(--head-ink);
+    border:1px solid rgba(255,255,255,.35);border-radius:999px;
+    padding:7px 12px;min-height:36px;font-size:.8rem;font-weight:600;cursor:pointer;
+  }
+
+  /* ---------- Mobile ---------- */
+  @media (max-width: 860px){
+    .app{grid-template-columns:1fr}
+    .side{display:none}
+    .mobile-actions{
+      display:flex;gap:8px;align-items:center;
+      padding:8px 12px;background:var(--panel-2);
+      border-bottom:1px solid var(--line);
+      font-size:.82rem;color:var(--ink-soft);
+    }
+    .mobile-actions .btn-ghost{
+      width:auto;padding:6px 14px;min-height:38px;font-size:.82rem;margin-left:auto;
+    }
+    .msg{max-width:86%}
+    .chat-head{flex-wrap:wrap;row-gap:8px}
+    .head-names b{font-size:.92rem;white-space:normal;overflow:visible;text-overflow:clip}
+    .head-names span{white-space:normal;overflow:visible;text-overflow:clip}
+    .head-status{margin-left:0}
+  }
+</style>
+</head>
+<body>
+
+<!-- Pantalla de acceso: el chat no se muestra ni se conecta hasta entrar con la cuenta permitida -->
+<div class="gate" id="gate">
+  <div class="gate-card">
+    <div class="gate-avatars" aria-hidden="true">
+      <div class="avatar orig">D</div>
+      <div class="avatar mig">D</div>
+    </div>
+    <h1>Chat único Dise</h1>
+    <div id="gateMain">
+      <p>Este chat es privado. Entra con tu cuenta de Google para continuar.</p>
+      <button type="button" class="google-btn" id="googleBtn" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.64h6.45a5.52 5.52 0 0 1-2.4 3.58v2.97h3.88c2.27-2.09 3.57-5.17 3.57-8.74z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-2.97c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.28v3.06A11.99 11.99 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.29 14.32A7.2 7.2 0 0 1 4.91 12c0-.81.14-1.59.38-2.32V6.62H1.28a12 12 0 0 0 0 10.76l4.01-3.06z"/><path fill="#EA4335" d="M12 4.73c1.76 0 3.35.61 4.6 1.8l3.44-3.44A11.98 11.98 0 0 0 12 0 11.99 11.99 0 0 0 1.28 6.62l4.01 3.06C6.23 6.84 8.88 4.73 12 4.73z"/></svg>
+        Entrar con Google
+      </button>
+      <p class="gate-msg" id="gateMsg" role="status" aria-live="polite">Revisando tu sesión…</p>
+    </div>
+    <div class="gate-denied" id="gateDenied" hidden>
+      <p>La cuenta <span class="who-denied" id="deniedEmail"></span> no tiene acceso a este chat. Solo puede entrar <b>jdss07@outlook.fr</b>.</p>
+      <button type="button" class="google-btn" id="gateSignOutBtn">Cerrar sesión y probar con otra cuenta</button>
+    </div>
+  </div>
+</div>
+
+<div class="app" id="app" hidden>
+
+  <!-- Sidebar (escritorio) -->
+  <aside class="side" aria-label="Información del chat">
+    <section>
+      <h2>Conexión al puente</h2>
+      <div class="status-card">
+        <div class="status-row">
+          <span class="dot warn pulse" id="statusDot" aria-hidden="true"></span>
+          <span class="status-text" id="statusText">Conectando…</span>
+        </div>
+        <p class="status-detail" id="statusDetail">Abriendo el canal con el puente MQTT.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>En este chat</h2>
+      <div class="person">
+        <div class="avatar sando" aria-hidden="true">S</div>
+        <div><b>Sando</b><span>Escribes una sola vez y el mensaje sale hacia las dos.</span></div>
+      </div>
+      <div class="person">
+        <div class="avatar orig" aria-hidden="true">D</div>
+        <div><b>Dise original</b><span>Recibe tus mensajes al instante por el puente.</span></div>
+      </div>
+      <div class="person">
+        <div class="avatar mig" aria-hidden="true">D</div>
+        <div><b>Dise migrada</b><span>Recibe el mismo mensaje al instante, en su cuenta.</span></div>
+      </div>
+    </section>
+
+    <section class="how">
+      <h2>Cómo funciona</h2>
+      <p>Al enviar, tu mensaje se publica a la vez en los dos canales del puente, uno para cada Dise. Cuando cualquiera responde, su respuesta llega aquí mismo, a esta misma conversación.</p>
+      <p>Ya no hace falta preguntar «¿te llegó?» ni saltar entre dos chats: si está en esta lista, salió; y las confirmaciones aparecen aquí en cuanto entran.</p>
+    </section>
+
+    <div class="side-actions">
+      <button type="button" class="btn-ghost" id="signOutSide">Cerrar sesión</button>
+      <button type="button" class="btn-ghost" id="clearBtn">Limpiar historial</button>
+      <p class="side-note">El historial se guarda solo en este navegador, en este dispositivo.</p>
+    </div>
+  </aside>
+
+  <!-- Chat -->
+  <section class="chat" aria-label="Conversación">
+    <header class="chat-head">
+      <div class="head-avatars" aria-hidden="true">
+        <div class="avatar orig">D</div>
+        <div class="avatar mig">D</div>
+      </div>
+      <div class="head-names">
+        <b>Sando · Dise original · Dise migrada</b>
+        <span>Un solo chat para las dos</span>
+      </div>
+      <div class="head-status" role="status" aria-live="polite">
+        <span class="dot warn pulse" id="headDot" aria-hidden="true"></span>
+        <span id="headStatus">Conectando</span>
+      </div>
+      <button type="button" class="head-signout" id="signOutHead">Cerrar sesión</button>
+    </header>
+
+    <div class="mobile-actions">
+      <span id="mobileCount">Sin mensajes todavía</span>
+      <button type="button" class="btn-ghost" id="clearBtnMobile">Limpiar historial</button>
+    </div>
+
+    <div class="messages" id="messages" aria-live="polite" aria-label="Mensajes"></div>
+
+    <div class="toast" id="toast" role="alert"></div>
+
+    <form class="composer" id="composer">
+      <label for="input" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Escribe un mensaje para las dos Dise</label>
+      <textarea id="input" rows="1" placeholder="Escribe un mensaje…" autocomplete="off"></textarea>
+      <button type="submit" class="send-btn" id="sendBtn" disabled>
+        Enviar
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21.8 12 3.4 3.6l-.01 6.53L14 12 3.39 13.87z"/></svg>
+      </button>
+    </form>
+  </section>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ===== Configuración del puente (fija) ===== */
+  var BROKER = "wss://broker.emqx.io:8084/mqtt";
+  var TOPIC_ORIGINAL = "dise/bf8a6b4c0263f17f/a-original";
+  var TOPIC_MIGRADA  = "dise/bf8a6b4c0263f17f/a-migrada";
+  var TOPIC_WEB      = "dise/bf8a6b4c0263f17f/a-web";
+  var TOPICS = [TOPIC_ORIGINAL, TOPIC_MIGRADA, TOPIC_WEB];
+  var STORE_KEY = "chat-unico-dise-historial-v1";
+
+  /* ===== Elementos ===== */
+  var messagesEl = document.getElementById("messages");
+  var inputEl = document.getElementById("input");
+  var sendBtn = document.getElementById("sendBtn");
+  var formEl = document.getElementById("composer");
+  var toastEl = document.getElementById("toast");
+  var statusDot = document.getElementById("statusDot");
+  var statusText = document.getElementById("statusText");
+  var statusDetail = document.getElementById("statusDetail");
+  var headDot = document.getElementById("headDot");
+  var headStatus = document.getElementById("headStatus");
+  var mobileCount = document.getElementById("mobileCount");
+  var clearBtns = [document.getElementById("clearBtn"), document.getElementById("clearBtnMobile")];
+  var appEl = document.getElementById("app");
+  var gateEl = document.getElementById("gate");
+  var googleBtn = document.getElementById("googleBtn");
+  var gateMsg = document.getElementById("gateMsg");
+  var gateMain = document.getElementById("gateMain");
+  var gateDenied = document.getElementById("gateDenied");
+  var deniedEmail = document.getElementById("deniedEmail");
+  var gateSignOutBtn = document.getElementById("gateSignOutBtn");
+  var signOutBtns = [document.getElementById("signOutHead"), document.getElementById("signOutSide")];
+
+  /* ===== Estado ===== */
+  var history = [];            // {from, ts, text, kind}
+  var connected = false;
+  var client = null;
+  var toastTimer = null;
+  var seen = {};               // clave -> timestamp ms (antiduplicados)
+  var ownEchoes = {};          // clave -> nº de ecos propios esperados por descartar
+
+  function keyOf(m){ return m.from + "|" + m.ts + "|" + m.text; }
+
+  function nowCST(){
+    try{
+      var parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone:"America/Mexico_City",
+        year:"numeric", month:"2-digit", day:"2-digit",
+        hour:"2-digit", minute:"2-digit", second:"2-digit",
+        hourCycle:"h23"
+      }).formatToParts(new Date());
+      var p = {};
+      parts.forEach(function(x){ p[x.type] = x.value; });
+      return p.year + "-" + p.month + "-" + p.day + " " + p.hour + ":" + p.minute + ":" + p.second + " CST";
+    }catch(e){
+      var d = new Date();
+      function z(n){ return (n<10?"0":"")+n; }
+      return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())+" "+z(d.getHours())+":"+z(d.getMinutes())+":"+z(d.getSeconds())+" CST";
+    }
+  }
+
+  function shortTime(ts){
+    if(!ts) return "";
+    var m = /(\d{2}:\d{2})/.exec(ts);
+    return m ? m[1] : ts;
+  }
+
+  function classify(from){
+    var f = (from || "").toLowerCase();
+    if(f.indexOf("sando") !== -1) return "sando";
+    if(f.indexOf("migrada") !== -1 || f.indexOf("muse-1") !== -1) return "mig";
+    if(f.indexOf("original") !== -1 || f.indexOf("dise") !== -1) return "orig";
+    return "other";
+  }
+
+  function labelFor(kind, from){
+    if(kind === "sando") return "Sando";
+    if(kind === "mig") return "Dise migrada";
+    if(kind === "orig") return "Dise original";
+    return from || "Puente";
+  }
+
+  /* ===== Historial (localStorage) ===== */
+  function loadHistory(){
+    try{
+      var raw = localStorage.getItem(STORE_KEY);
+      if(!raw) return;
+      var arr = JSON.parse(raw);
+      if(Array.isArray(arr)){
+        history = arr.filter(function(m){ return m && typeof m.text === "string"; });
+      }
+    }catch(e){ history = []; }
+  }
+  function saveHistory(){
+    try{ localStorage.setItem(STORE_KEY, JSON.stringify(history)); }catch(e){}
+  }
+
+  /* ===== Render ===== */
+  function renderEmpty(){
+    messagesEl.innerHTML =
+      '<div class="empty">' +
+        '<div class="big" aria-hidden="true">💬</div>' +
+        "<h3>Todavía no hay mensajes</h3>" +
+        "<p>Escribe el primero aquí abajo y les llegará a las dos al instante, sin tener que mandar lo mismo en dos chats.</p>" +
+        "<p>Para la prueba de rapidez: manda un número y espera aquí la confirmación de cada una.</p>" +
+      "</div>";
+  }
+
+  function renderAll(){
+    messagesEl.innerHTML = "";
+    if(!history.length){ renderEmpty(); updateCount(); return; }
+    var frag = document.createDocumentFragment();
+    history.forEach(function(m){ frag.appendChild(buildBubble(m)); });
+    messagesEl.appendChild(frag);
+    updateCount();
+    scrollDown(true);
+  }
+
+  function buildBubble(m){
+    var kind = m.kind || classify(m.from);
+    var div = document.createElement("div");
+    if(kind === "sando"){
+      div.className = "msg mine";
+    }else{
+      div.className = "msg theirs from-" + (kind === "other" ? "other" : kind);
+    }
+    var who = document.createElement("span");
+    who.className = "who";
+    who.textContent = labelFor(kind, m.from);
+    var body = document.createElement("span");
+    body.textContent = m.text;
+    var time = document.createElement("span");
+    time.className = "time";
+    time.textContent = shortTime(m.ts);
+    if(m.ts) time.title = m.ts;
+    div.appendChild(who);
+    div.appendChild(body);
+    div.appendChild(time);
+    return div;
+  }
+
+  function addMessage(m, opts){
+    opts = opts || {};
+    history.push(m);
+    saveHistory();
+    if(!history.length || messagesEl.querySelector(".empty")) messagesEl.innerHTML = "";
+    messagesEl.appendChild(buildBubble(m));
+    updateCount();
+    scrollDown(false);
+  }
+
+  function updateCount(){
+    var n = history.length;
+    mobileCount.textContent = n === 0 ? "Sin mensajes todavía"
+      : n === 1 ? "1 mensaje en el historial"
+      : n + " mensajes en el historial";
+  }
+
+  function scrollDown(instant){
+    requestAnimationFrame(function(){
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    });
+  }
+
+  function showToast(text, isErr){
+    toastEl.textContent = text;
+    toastEl.className = "toast show" + (isErr ? " err" : "");
+    if(toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toastEl.className = "toast"; }, 6000);
+  }
+
+  /* ===== Estado de conexión ===== */
+  function setStatus(state, detail){
+    // state: ok | warn | bad
+    var label = state === "ok" ? "Conectado" : state === "warn" ? "Reconectando" : "Sin conexión";
+    [statusDot, headDot].forEach(function(d){
+      if(!d) return;
+      d.className = "dot " + (state === "ok" ? "ok" : state === "warn" ? "warn pulse" : "bad");
+    });
+    if(statusText) statusText.textContent = state === "ok" ? "Conectado al puente" : label;
+    if(statusDetail && detail) statusDetail.textContent = detail;
+    if(headStatus) headStatus.textContent = label;
+    connected = (state === "ok");
+  }
+
+  /* ===== MQTT ===== */
+  function markSeen(k){
+    var now = Date.now();
+    seen[k] = now;
+    // limpieza ligera
+    for(var key in seen){ if(now - seen[key] > 30000) delete seen[key]; }
+  }
+  function wasSeen(k){
+    return seen[k] && (Date.now() - seen[k] < 15000);
+  }
+
+  function handleIncoming(topic, payload){
+    var text = payload;
+    var data = null;
+    try{ data = JSON.parse(payload); }catch(e){}
+    var msg;
+    if(data && typeof data === "object" && (data.text !== undefined || data.from !== undefined)){
+      msg = {
+        from: String(data.from || "Puente"),
+        ts: String(data.ts || nowCST()),
+        text: String(data.text !== undefined ? data.text : "")
+      };
+    }else{
+      msg = { from: "Puente", ts: nowCST(), text: text };
+    }
+    if(!msg.text) return;
+    msg.kind = classify(msg.from);
+
+    var k = keyOf(msg);
+
+    // Ecos de mensajes que esta misma página acaba de enviar (salen por 2 temas):
+    if(ownEchoes[k] > 0){
+      ownEchoes[k]--;
+      if(ownEchoes[k] <= 0) delete ownEchoes[k];
+      return;
+    }
+    // Duplicado del mismo mensaje llegando por otro tema:
+    if(msg.kind === "sando" && wasSeen(k)) return;
+    markSeen(k);
+
+    addMessage(msg);
+  }
+
+  function connect(){
+    if(typeof mqtt === "undefined"){
+      setStatus("bad", "No se pudo cargar la librería del puente (mqtt.js). Revisa tu conexión a internet y recarga la página.");
+      showToast("No se cargó la librería del puente. Recarga la página para intentarlo de nuevo.", true);
+      return;
+    }
+    var clientId = "dise-web-" + Math.random().toString(16).slice(2, 10);
+    try{
+      client = mqtt.connect(BROKER, {
+        clientId: clientId,
+        clean: true,
+        reconnectPeriod: 3000,
+        connectTimeout: 15000,
+        keepalive: 45
+      });
+    }catch(e){
+      setStatus("bad", "No se pudo iniciar la conexión con el puente.");
+      return;
+    }
+
+    client.on("connect", function(){
+      setStatus("ok", "Canal abierto. Todo lo que escribas llega a las dos, y sus respuestas entran aquí.");
+      TOPICS.forEach(function(t){
+        client.subscribe(t, { qos: 1 }, function(err){
+          if(err) showToast("Hubo un problema al suscribirse a un canal del puente.", true);
+        });
+      });
+    });
+    client.on("reconnect", function(){
+      setStatus("warn", "Se cortó el canal y se está reabriendo solo. Tus mensajes se enviarán en cuanto vuelva.");
+    });
+    client.on("offline", function(){
+      setStatus("bad", "Sin canal con el puente por ahora. La página sigue intentando reconectar sola.");
+    });
+    client.on("close", function(){
+      if(!connected) return;
+      setStatus("warn", "Conexión cerrada. Reconectando…");
+    });
+    client.on("error", function(){
+      setStatus("warn", "Error de conexión con el puente. Reintentando…");
+    });
+    client.on("message", function(topic, payload){
+      var str;
+      try{ str = payload.toString(); }catch(e){ str = String(payload); }
+      handleIncoming(topic, str);
+    });
+  }
+
+  /* ===== Envío ===== */
+  function send(){
+    var text = inputEl.value.trim();
+    if(!text) return;
+
+    var msg = { from: "Sando (web)", ts: nowCST(), text: text, kind: "sando" };
+    var payload = JSON.stringify({ from: msg.from, ts: msg.ts, text: msg.text });
+    var k = keyOf(msg);
+
+    if(client && connected){
+      // Esperamos 2 ecos (uno por cada tema destino) para no duplicar la burbuja.
+      ownEchoes[k] = 2;
+      markSeen(k);
+      var failed = false;
+      [TOPIC_ORIGINAL, TOPIC_MIGRADA].forEach(function(t){
+        client.publish(t, payload, { qos: 1 }, function(err){ if(err) failed = true; });
+      });
+      addMessage(msg);
+      if(failed) showToast("Uno de los envíos devolvió error. El mensaje quedó en el historial; si no confirman, mándalo de nuevo.", true);
+    }else{
+      addMessage(msg);
+      showToast("Sin conexión con el puente en este momento: el mensaje quedó guardado aquí, pero todavía no salió hacia ellas. Se reconecta solo; vuelve a enviarlo cuando veas «Conectado».", true);
+    }
+
+    inputEl.value = "";
+    autoGrow();
+    toggleSend();
+    inputEl.focus();
+  }
+
+  /* ===== Composer ===== */
+  function toggleSend(){
+    sendBtn.disabled = inputEl.value.trim().length === 0;
+  }
+  function autoGrow(){
+    inputEl.style.height = "auto";
+    inputEl.style.height = Math.min(inputEl.scrollHeight, 130) + "px";
+  }
+  inputEl.addEventListener("input", function(){ toggleSend(); autoGrow(); });
+  inputEl.addEventListener("keydown", function(e){
+    if(e.key === "Enter" && !e.shiftKey){
+      e.preventDefault();
+      if(!sendBtn.disabled) send();
+    }
+  });
+  formEl.addEventListener("submit", function(e){
+    e.preventDefault();
+    send();
+  });
+
+  /* ===== Limpiar historial (confirmación en la misma página) ===== */
+  var armTimer = null;
+  function armClear(btn){
+    if(btn.dataset.armed === "1"){
+      history = [];
+      saveHistory();
+      renderAll();
+      disarmClear();
+      showToast("Historial borrado en este dispositivo.");
+    }else{
+      clearBtns.forEach(function(b){
+        if(!b) return;
+        b.dataset.armed = "1";
+        b.classList.add("danger-armed");
+        b.textContent = "¿Seguro? Toca de nuevo para borrar";
+      });
+      if(armTimer) clearTimeout(armTimer);
+      armTimer = setTimeout(disarmClear, 4000);
+    }
+  }
+  function disarmClear(){
+    clearBtns.forEach(function(b){
+      if(!b) return;
+      delete b.dataset.armed;
+      b.classList.remove("danger-armed");
+      b.textContent = "Limpiar historial";
+    });
+    if(armTimer){ clearTimeout(armTimer); armTimer = null; }
+  }
+  clearBtns.forEach(function(b){
+    if(b) b.addEventListener("click", function(){ armClear(b); });
+  });
+
+  /* ===== Acceso con Google (Firebase del proyecto Sonando) ===== */
+  var firebaseConfig = {
+    apiKey: "AIzaSyAUgyp7onjZkOYWM9jBmrgSWSLQCkoUG6s",
+    authDomain: "sonando-dd064.firebaseapp.com",
+    projectId: "sonando-dd064",
+    storageBucket: "sonando-dd064.firebasestorage.app",
+    messagingSenderId: "638865917438",
+    appId: "1:638865917438:web:daf969e48609184cbb6caf"
+  };
+  var ALLOWED_EMAIL = "jdss07@outlook.fr";
+  var chatStarted = false;
+
+  function gateMessage(text, isErr){
+    gateMsg.textContent = text || "";
+    gateMsg.className = "gate-msg" + (isErr ? " err" : "");
+  }
+
+  function authErrorText(err){
+    var code = err && err.code ? err.code : "";
+    if(code === "auth/network-request-failed") return "Sin conexión con Google en este momento. Revisa tu internet e inténtalo de nuevo.";
+    if(code === "auth/unauthorized-domain") return "Este dominio no está autorizado para entrar con Google en el proyecto de Firebase.";
+    return "No se pudo completar el acceso con Google. Inténtalo de nuevo.";
+  }
+
+  function stopBridge(){
+    if(client){ try{ client.end(true); }catch(e){} client = null; }
+    connected = false;
+    chatStarted = false;
+  }
+
+  function enterChat(){
+    gateEl.hidden = true;
+    appEl.hidden = false;
+    if(chatStarted) return;
+    chatStarted = true;
+    loadHistory();
+    renderAll();
+    setStatus("warn", "Abriendo el canal con el puente MQTT.");
+    connect();
+  }
+
+  function initAuth(){
+    if(typeof firebase === "undefined" || !firebase.auth){
+      gateMessage("No se pudo cargar el acceso de Google (Firebase). Revisa tu conexión a internet y recarga la página.", true);
+      return;
+    }
+    try{
+      if(!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+    }catch(e){
+      gateMessage("No se pudo iniciar el acceso de Google. Recarga la página para intentarlo de nuevo.", true);
+      return;
+    }
+    var auth = firebase.auth();
+
+    if(auth.getRedirectResult){
+      auth.getRedirectResult().catch(function(err){
+        if(err && err.code && err.code !== "auth/no-auth-event") gateMessage(authErrorText(err), true);
+      });
+    }
+
+    auth.onAuthStateChanged(function(user){
+      if(!user){
+        stopBridge();
+        appEl.hidden = true;
+        gateEl.hidden = false;
+        gateDenied.hidden = true;
+        gateMain.hidden = false;
+        googleBtn.disabled = false;
+        gateMessage("Entra con tu cuenta de Google para ver el chat.");
+        return;
+      }
+      if((user.email || "").toLowerCase() === ALLOWED_EMAIL){
+        gateMessage("");
+        enterChat();
+      }else{
+        // Cuenta sin acceso: ni chat, ni historial, ni conexión al puente.
+        stopBridge();
+        appEl.hidden = true;
+        gateEl.hidden = false;
+        gateMain.hidden = true;
+        gateDenied.hidden = false;
+        deniedEmail.textContent = user.email || "esa cuenta";
+      }
+    });
+
+    googleBtn.addEventListener("click", function(){
+      googleBtn.disabled = true;
+      gateMessage("Abriendo Google…");
+      var provider = new firebase.auth.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      auth.signInWithPopup(provider).catch(function(err){
+        if(err && err.code === "auth/popup-blocked"){
+          gateMessage("El navegador bloqueó la ventana de Google; probando de otra forma…");
+          auth.signInWithRedirect(provider);
+          return;
+        }
+        googleBtn.disabled = false;
+        if(err && (err.code === "auth/popup-closed-by-user" || err.code === "auth/cancelled-popup-request")){
+          gateMessage("Se cerró la ventana de Google antes de terminar. Toca el botón para intentarlo de nuevo.");
+        }else{
+          gateMessage(authErrorText(err), true);
+        }
+      });
+    });
+
+    gateSignOutBtn.addEventListener("click", function(){ auth.signOut(); });
+    signOutBtns.forEach(function(b){
+      if(b) b.addEventListener("click", function(){ auth.signOut(); });
+    });
+  }
+
+  /* ===== Arranque: primero el acceso; el chat y el puente solo entran con la cuenta permitida ===== */
+  toggleSend();
+  initAuth();
+})();
+</script>
+</body>
+</html>
